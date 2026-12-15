@@ -56,12 +56,12 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-o
 #hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);font-size:13px;color:var(--ink);background:rgba(14,12,22,.72);padding:4px 12px;border-radius:14px;border:1px solid rgba(200,162,83,.25);text-shadow:0 1px 0 #000;transition:opacity 1s;text-align:center;max-width:90vw}
 
 /* ---------- overlays ---------- */
-.ov{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(circle at center,rgba(24,18,38,.72),rgba(6,6,12,.88));backdrop-filter:blur(4px);padding:16px;overflow:auto;z-index:5}
+.ov{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(circle at center,rgba(24,18,38,.72),rgba(6,6,12,.88));backdrop-filter:blur(4px);padding:16px;overflow:hidden;z-index:5}
 .box{width:min(940px,100%);background:linear-gradient(180deg,#1d192b,#12101c);color:var(--ink);border-radius:12px;border:2px solid var(--gilt);box-shadow:0 0 0 1px rgba(255,217,132,.18) inset,0 24px 64px rgba(0,0,0,.78);padding:20px clamp(14px,3vw,28px)}
 .box h2{font-family:var(--px);font-size:clamp(26px,4vw,38px);line-height:1.05;margin:0 0 4px;color:var(--gold);text-shadow:0 2px 0 #000}
 .box>p{margin:0 0 14px;color:var(--muted)}
 #cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:14px}
-.card{position:relative;text-align:left;background:linear-gradient(180deg,#252038,#181526);border:2px solid var(--giltd);border-radius:10px;padding:14px 14px 14px;display:flex;flex-direction:column;gap:4px;min-height:230px;transition:transform .14s,border-color .14s,box-shadow .14s;color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,217,132,.12),0 8px 20px rgba(0,0,0,.45)}
+.card{position:relative;text-align:left;background:linear-gradient(180deg,#252038,#181526);border:2px solid var(--giltd);border-radius:10px;padding:14px 14px 14px;display:flex;flex-direction:column;gap:4px;min-height:min(230px,30vh);transition:transform .14s,border-color .14s,box-shadow .14s;color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,217,132,.12),0 8px 20px rgba(0,0,0,.45)}
 .card:hover,.card:focus-visible{transform:translateY(-4px);border-color:var(--gold);box-shadow:inset 0 1px 0 rgba(255,217,132,.25),0 12px 28px rgba(0,0,0,.65),0 0 18px rgba(255,217,132,.18)}
 .card.hassyn{border-color:var(--gold);box-shadow:inset 0 0 18px rgba(255,217,132,.14),0 0 22px rgba(255,217,132,.25)}
 .cardtop{display:flex;align-items:center;gap:11px;margin-bottom:4px}
@@ -107,45 +107,56 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-o
 .bar small{font-family:var(--px);font-size:13px;color:var(--muted);white-space:nowrap}
 
 /* ---------- town ---------- */
-#town{position:fixed;inset:0;overflow:auto;background:radial-gradient(ellipse at top,#1c182c 0%,#0f0e17 65%);z-index:4;user-select:text;-webkit-user-select:text}
-#scene{position:relative;height:clamp(270px,46vh,450px);overflow:hidden;background:#141022;border-bottom:3px solid var(--giltd);box-shadow:0 8px 30px rgba(0,0,0,.65)}
+#town{position:fixed;inset:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:radial-gradient(ellipse at top,#1c182c 0%,#0f0e17 65%);z-index:4;user-select:text;-webkit-user-select:text}
+#scene{position:relative;flex:none;height:clamp(110px,calc(100dvh - 590px),380px);overflow:hidden;background:#141022;border-bottom:3px solid var(--giltd);box-shadow:0 8px 30px rgba(0,0,0,.65)}
 #vc{position:absolute;inset:0;width:100%;height:100%;display:block}
 #scene::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(10,8,16,.55) 0%,rgba(10,8,16,0) 34%,rgba(10,8,16,0) 72%,rgba(10,8,16,.55) 100%)}
 #ttl{position:absolute;left:clamp(14px,4vw,40px);top:clamp(12px,3vh,28px);font-family:var(--px);z-index:2;pointer-events:none}
-#ttl h1{margin:0;font-size:clamp(40px,7vw,72px);line-height:.95;color:#ffe2a8;text-shadow:0 4px 0 #26120c,0 0 28px rgba(255,140,60,.55)}
+#ttl h1{margin:0;font-size:clamp(34px,min(7vw,8vh),72px);line-height:.95;color:#ffe2a8;text-shadow:0 4px 0 #26120c,0 0 28px rgba(255,140,60,.55)}
 #ttl p{margin:6px 0 0;font-family:var(--tx);font-size:17px;color:#f4ebd6;text-shadow:0 2px 4px #000,0 0 12px rgba(0,0,0,.85);max-width:36ch}
 #purse{position:absolute;right:clamp(12px,3vw,32px);top:clamp(12px,3vh,28px);display:grid;gap:6px;font-family:var(--px);font-size:19px;text-align:right;z-index:2;pointer-events:none}
 @media(max-width:640px){#purse{top:auto;bottom:10px;font-size:15px;grid-auto-flow:column}#ttl p{font-size:15px}}
+@media(max-height:760px){#ttl p{display:none}#purse{grid-auto-flow:column}}
 #purse span{background:rgba(15,12,24,.84);padding:4px 14px;border-radius:20px;border:2px solid var(--gilt);color:var(--gold);box-shadow:0 4px 12px rgba(0,0,0,.5)}
 #vtip{position:absolute;z-index:3;pointer-events:none;background:rgba(16,13,26,.92);border:1.5px solid var(--gold);color:var(--ink);font-family:var(--px);font-size:13px;padding:4px 10px;border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.7);white-space:nowrap;transform:translate(-50%,-100%)}
 #vtip small{display:block;color:var(--gold);font-size:11px}
 
-.wrap{max-width:1260px;margin:0 auto;padding:20px clamp(12px,3vw,28px) 44px;display:grid;grid-template-columns:minmax(0,375px) minmax(0,1fr);gap:24px;align-items:start}
-@media(max-width:840px){.wrap{grid-template-columns:minmax(0,1fr)}}
-.side{display:grid;gap:16px}
-@media(min-width:841px){.side{position:sticky;top:16px}}
-.pan{background:linear-gradient(180deg,var(--panel2),var(--panel));color:var(--ink);border-radius:10px;border:2px solid var(--giltd);box-shadow:inset 0 1px 0 rgba(255,217,132,.14),0 10px 26px rgba(0,0,0,.45);padding:14px 16px}
-.pan h3{font-family:var(--px);font-size:22px;margin:0 0 10px;line-height:1.1;color:var(--gold);border-bottom:1px solid rgba(200,162,83,.22);padding-bottom:6px}
-.opt{display:grid;gap:8px}
-.op{display:flex;gap:11px;align-items:center;text-align:left;padding:8px 10px;border-radius:8px;background:rgba(12,10,20,.65);border:2px solid #3c3252;min-height:54px;color:var(--ink);transition:border-color .14s,background .14s,transform .1s}
+.wrap{flex:1 1 0;min-height:0;width:100%;max-width:1260px;margin:0 auto;padding:14px clamp(12px,3vw,28px) 14px;display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"side tabs" "side pane";gap:12px 22px}
+.side{grid-area:side;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:12px}
+.tabs{grid-area:tabs;display:flex;gap:6px;align-items:stretch}
+.tabs button{font-family:var(--px);font-size:17px;min-height:44px;padding:6px 14px;border-radius:8px;background:rgba(12,10,20,.7);border:2px solid #3c3252;color:var(--ink);transition:border-color .12s}
+.tabs button:hover{border-color:var(--gilt)}
+.tabs button.on{border-color:var(--gold);background:linear-gradient(180deg,rgba(200,162,83,.25),rgba(38,29,56,.9));color:var(--gold)}
+.tabs .mob{display:none}
+.pane{grid-area:pane;min-height:0;overflow:hidden;display:none;flex-direction:column}
+.wrap[data-t=counties] [data-p=counties],.wrap[data-t=codex] [data-p=codex],.wrap[data-t=how] [data-p=how]{display:flex}
+@media(max-width:840px),(max-height:520px){#scene{height:clamp(80px,22dvh,200px)}.wrap{grid-template-columns:minmax(0,1fr);grid-template-areas:"tabs" "pane";padding-top:10px;gap:10px}
+ .side{grid-area:pane;display:none}.wrap[data-t=march] .side{display:flex}
+ .tabs .mob{display:block}.tabs button{flex:1;font-size:15px;padding:4px 6px}}
+@media(max-height:520px) and (min-width:600px){.side{flex-direction:row;align-items:flex-start}.side .pan{flex:1}}
+@media(max-width:600px){#blds{grid-template-columns:repeat(2,minmax(0,1fr))}.bd .btn{font-size:13px;padding:6px}}
+.pan{background:linear-gradient(180deg,var(--panel2),var(--panel));color:var(--ink);border-radius:10px;border:2px solid var(--giltd);box-shadow:inset 0 1px 0 rgba(255,217,132,.14),0 10px 26px rgba(0,0,0,.45);padding:10px 14px}
+.pan h3{font-family:var(--px);font-size:20px;margin:0 0 8px;line-height:1.1;color:var(--gold);border-bottom:1px solid rgba(200,162,83,.22);padding-bottom:6px}
+.opt{display:grid;gap:6px}.op>span{min-width:0;flex:1}
+.op{display:flex;gap:10px;width:100%;align-items:center;text-align:left;padding:6px 10px;border-radius:8px;background:rgba(12,10,20,.65);border:2px solid #3c3252;min-height:46px;color:var(--ink);transition:border-color .14s,background .14s,transform .1s}
 .op:hover:not([disabled]){border-color:var(--gilt);transform:translateX(2px)}
 .op.on{border-color:var(--gold);background:linear-gradient(90deg,rgba(200,162,83,.2),rgba(46,35,66,.85));box-shadow:inset 0 0 0 1px rgba(255,217,132,.3)}
 .op[disabled]{opacity:.48;cursor:not-allowed}
-.op img.hport{width:44px;height:44px;border-radius:50%;border:2px solid var(--gilt);object-fit:cover;flex:none;background:#120f1a}
-.op img.mthumb{width:56px;height:38px;border-radius:6px;border:2px solid var(--giltd);object-fit:cover;flex:none}
+.op img.hport{width:38px;height:38px;border-radius:50%;border:2px solid var(--gilt);object-fit:cover;flex:none;background:#120f1a}
+.op img.mthumb{width:52px;height:34px;border-radius:6px;border:2px solid var(--giltd);object-fit:cover;flex:none}
 .op.on img.mthumb,.op.on img.hport{border-color:var(--gold)}
 .op b{font-family:var(--px);font-size:17px;display:block;line-height:1.1;color:var(--gold)}
-.op small{font-size:14px;color:var(--muted);line-height:1.25;display:block}
+.op small{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);line-height:1.25;display:block}
 .dif{display:flex;gap:6px;flex-wrap:wrap}
 .dif button{flex:1;font-family:var(--px);min-height:44px;border-radius:8px;background:rgba(12,10,20,.7);border:2px solid #3c3252;color:var(--ink);padding:5px 8px;transition:border-color .12s}
 .dif button:hover:not([disabled]){border-color:var(--gilt)}
 .dif button.on{border-color:var(--gold);background:linear-gradient(180deg,rgba(200,162,83,.25),rgba(38,29,56,.9));color:var(--gold)}
 .dif button[disabled]{opacity:.42;cursor:not-allowed}
-#go{width:100%;font-size:24px;padding:14px;margin-top:4px;letter-spacing:.5px}
+#go{width:100%;font-size:22px;padding:10px;margin-top:4px;letter-spacing:.5px}
 
 .main h2{font-family:var(--px);font-size:32px;line-height:1.05;margin:4px 0 4px;color:var(--gold);text-shadow:0 2px 0 #000}
-.main>p{margin:0 0 14px;color:var(--muted);max-width:68ch}
-#blds{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:12px}
+.pane>p{margin:0 0 10px;color:var(--muted);max-width:75ch}
+#blds{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:10px}
 .bd{background:linear-gradient(180deg,var(--panel2),var(--panel));color:var(--ink);border-radius:10px;border:2px solid var(--giltd);box-shadow:inset 0 1px 0 rgba(255,217,132,.12),0 8px 20px rgba(0,0,0,.4);padding:12px 14px;display:flex;flex-direction:column;gap:5px;transition:box-shadow .3s,border-color .2s}
 .bd:hover{border-color:var(--gilt)}
 .bd.flash{box-shadow:0 0 0 3px var(--gold),0 0 24px rgba(255,217,132,.45)}
@@ -159,14 +170,12 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-o
 .dl{font-size:15px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;margin-top:2px}
 .dl s{color:#8c8170}.dl strong{color:var(--green)}
 .bd .btn{margin-top:auto;font-size:15px;padding:8px 12px}
-.codex{margin-top:28px}
 #cdx{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:10px}
 .cx{border-radius:8px;padding:10px 12px;background:rgba(20,18,30,.78);border:2px dashed #413858;color:var(--muted);font-size:15px;line-height:1.35}
 .cx.on{background:linear-gradient(180deg,#39214d,#241534);border:2px solid var(--gold);color:var(--ink);box-shadow:0 4px 16px rgba(0,0,0,.4)}
 .cx b{font-family:var(--px);display:block;font-size:17px;color:var(--gold)}
-.how{margin-top:26px;color:var(--muted);font-size:16px;max-width:75ch}
-.how h2{font-family:var(--px);color:var(--gold);font-size:28px;margin:0 0 6px}
-.how ul{padding-left:20px;margin:6px 0}
+.how{color:var(--muted);font-size:16px;max-width:80ch}
+.how ul{padding-left:20px;margin:0}.how li{margin-bottom:6px}
 .foot{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:22px;font-size:14px;color:var(--muted)}
 .foot .btn{font-size:14px;padding:6px 12px;min-height:36px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -238,7 +247,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-o
     <div id="purse"><span id="pg"></span><span id="ps"></span></div>
     <div id="vtip" hidden></div>
   </div>
-  <div class="wrap">
+  <div class="wrap" id="wrap" data-t="counties">
     <div class="side">
       <div class="pan">
         <h3>Flagbearer</h3>
@@ -248,30 +257,28 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-o
         <h3>March on</h3>
         <div class="opt" id="maps"></div>
         <div class="dif" id="difs" style="margin-top:10px"></div>
-        <button id="go" class="btn" style="margin-top:12px">Raise the flag</button>
+        <button id="go" class="btn" style="margin-top:10px">Raise the flag</button>
       </div>
     </div>
-    <div class="main">
-      <h2>The counties</h2>
-      <p>Every county lies in ruins until you drive out its warlord. Spend the gold and stone you carry home to rebuild it, and every building makes the next run stronger. Each card shows exactly what the next tier changes.</p>
-      <div class="dif" id="cty" style="margin-bottom:14px"></div>
+    <nav class="tabs" id="tabs"><button data-t="march" class="mob">March</button><button data-t="counties">Counties</button><button data-t="codex">Codex</button><button data-t="how">How to play</button></nav>
+    <section class="pane" data-p="counties">
+      <p>Spend the gold and stone you carry home to rebuild a freed county. Every building makes the next run stronger.</p>
+      <div class="dif" id="cty" style="margin-bottom:10px"></div>
       <div id="blds"></div>
-      <div class="codex">
-        <h2 class="main" style="font-family:var(--px);font-size:28px;color:var(--gold);margin:0 0 4px">Synergy codex</h2>
-        <p style="color:var(--muted);margin:0 0 10px">Own both halves of a pair in one run to wake it. Draft cards flag any pick that completes one.</p>
-        <div id="cdx"></div>
-      </div>
-      <div class="how">
-        <h2>How to play</h2>
-        <ul>
-          <li>Move with WASD or the arrow keys, or drag anywhere on a touch screen. Your flagbearer attacks on their own.</li>
-          <li>Troops follow you, fight, and pour out essence: <b style="color:var(--ember)">Ember</b>, <b style="color:var(--rime)">Rime</b> or <b style="color:var(--bloom)">Bloom</b>. Each spell fills from its school and casts itself when full, so more troops means more spells.</li>
-          <li>Pick up crystals to level up and draft a card. Stand on glowing sites to open caches, wake shrines, free captive troops or drink from wells, and your flag goes up there. Roads speed you up.</li>
-          <li>Survive five waves. A champion arrives in wave 3 and the warlord in wave 5. Beat it to liberate that county so you can rebuild it, and to open the next county and a harder difficulty. P or Esc pauses.</li>
-        </ul>
-      </div>
+    </section>
+    <section class="pane" data-p="codex">
+      <p>Own both halves of a pair in one run to wake it. Draft cards flag any pick that completes one.</p>
+      <div id="cdx"></div>
+    </section>
+    <section class="pane how" data-p="how">
+      <ul>
+        <li>Move with WASD or the arrow keys, or drag anywhere on a touch screen. Your flagbearer attacks on their own.</li>
+        <li>Troops follow you, fight, and pour out essence: <b style="color:var(--ember)">Ember</b>, <b style="color:var(--rime)">Rime</b> or <b style="color:var(--bloom)">Bloom</b>. Each spell fills from its school and casts itself when full, so more troops means more spells.</li>
+        <li>Pick up crystals to level up and draft a card. Stand on glowing sites to open caches, wake shrines, free captive troops or drink from wells, and your flag goes up there. Roads speed you up.</li>
+        <li>Survive five waves. A champion arrives in wave 3 and the warlord in wave 5. Beat it to liberate that county so you can rebuild it, and to open the next county and a harder difficulty. P or Esc pauses.</li>
+      </ul>
       <div class="foot"><span>Progress saves in this browser.</span><button id="wipe" class="btn alt">Reset progress</button></div>
-    </div>
+    </section>
   </div>
 </div>
 
@@ -1405,6 +1412,7 @@ function renderTown(){
  // codex
  $('#cdx').innerHTML=SYN.map(s=>{const on=S.codex[s.id];return`<div class="cx${on?' on':''}"><b>${on?s.n:'Unknown pairing'}</b>${nameOf(s.a)} + ${nameOf(s.b)}${on?'. '+s.d:''}</div>`}).join('');
  drawVillage(townT);
+ fitTown();
 }
 $('#heroes').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(!b||b.disabled)return;const id=b.dataset.h,H=HEROES[id];
  if(!S.heroes[id]){if(S.gold<H.cost||S.shards<H.sh)return;S.gold-=H.cost;S.shards-=H.sh;S.heroes[id]=1}S.hero=id;save();renderTown()});
@@ -1416,6 +1424,16 @@ $('#blds').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(
 $('#go').onclick=()=>{snd('open');newRun()};
 let wipeArm=0;$('#wipe').onclick=e=>{if(!wipeArm){wipeArm=1;e.target.textContent='Click again to erase everything';setTimeout(()=>{wipeArm=0;e.target.textContent='Reset progress'},3000);return}S=defSave();save();wipeArm=0;e.target.textContent='Reset progress';renderTown()};
 function showTown(){$('#hud').hidden=true;$('#town').hidden=false;renderTown()}
+const mobQ=matchMedia('(max-width:840px),(max-height:520px)');
+function setTab(t){if(t==='march'&&!mobQ.matches)t='counties';$('#wrap').dataset.t=t;for(const b of $('#tabs').children)b.classList.toggle('on',b.dataset.t===t);fitTown()}
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b)setTab(b.dataset.t)});
+// shrink-to-fit so the town and dialogs never need scrolling
+function fitEl(el,over){let z=1;el.style.zoom=1;while(over()&&z>0.5){z-=0.04;el.style.zoom=z}}
+function fitTown(){const w=$('#wrap');if(!w||$('#town').hidden)return;fitEl(w,()=>[...w.querySelectorAll('.side,.pane')].some(e=>e.offsetParent&&e.scrollHeight>e.clientHeight+1))}
+function fitOv(o){const bx=o.querySelector('.box');if(!bx||o.hidden)return;fitEl(bx,()=>bx.getBoundingClientRect().height>o.clientHeight-32)}
+for(const o of document.querySelectorAll('.ov'))new MutationObserver(()=>fitOv(o)).observe(o,{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true});
+addEventListener('resize',()=>{if(mobQ.matches||$('#wrap').dataset.t!=='march')setTab($('#wrap').dataset.t);else setTab('counties');for(const o of document.querySelectorAll('.ov'))fitOv(o)});
+setTab(mobQ.matches?'march':'counties');
 
 /* debug hook for testing */
 window.LF={get G(){return G},get S(){return S},update,render,newRun,choose,options};
