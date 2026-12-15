@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Process Nano Banana generated sheets into clean WebP sprites, tiles, portraits,
-synthesized Ashwood/Saltreach county panoramas, jewel-toned spell icons, and a
-QA contact sheet.
+Convert raw Nano Banana sheets into crisp, binary-alpha, palette-quantized
+Wielders-of-the-Essence-style pixel art saved as lossless WebP, plus generate
+two nearest-neighbor QA contact sheets (pixel_world_sheet.png and pixel_monsters_sheet.png).
 """
 
 import math
 import os
 import random
 from collections import deque
-from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "assets", "raw")
@@ -19,52 +19,43 @@ SCRATCH = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agent
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(SCRATCH, exist_ok=True)
 
+OUTLINE_COL = (20, 15, 24, 255)  # #140f18
 
-def save_webp(img: Image.Image, name: str, quality: int = 90) -> int:
+BAYER4 = [
+    [0 / 16, 8 / 16, 2 / 16, 10 / 16],
+    [12 / 16, 4 / 16, 14 / 16, 6 / 16],
+    [3 / 16, 11 / 16, 1 / 16, 9 / 16],
+    [15 / 16, 7 / 16, 13 / 16, 5 / 16],
+]
+
+
+def save_webp_lossless(img: Image.Image, name: str) -> int:
     path = os.path.join(OUT, f"{name}.webp")
-    img.save(path, format="WEBP", quality=quality, method=6)
+    img.save(path, format="WEBP", lossless=True, method=6)
     return os.path.getsize(path)
 
 
 def extract_chroma_rgba(img: Image.Image, key: str) -> Image.Image:
-    """4-pass chroma-key cutout with border BFS, interior pocket cleanup, 2px defringe/despill, and speck removal."""
+    """4-pass chroma-key cutout with border BFS, interior pocket cleanup, and 2px defringe."""
     rgba = img.convert("RGBA")
     w, h = rgba.size
-    raw = bytearray(rgba.tobytes())  # 4 bytes per pixel
-
-    def idx(x: int, y: int) -> int:
-        return (y * w + x) * 4
+    raw = bytearray(rgba.tobytes())
 
     if key == "magenta":
-        def is_edge_bg(r: int, g: int, b: int) -> bool:
-            return r > 155 and b > 155 and (min(r, b) - g) > 65
+        is_edge_bg = lambda r, g, b: r > 155 and b > 155 and (min(r, b) - g) > 65
+        is_pure_bg = lambda r, g, b: r > 195 and b > 195 and g < 95 and (min(r, b) - g) > 120
+        is_pocket_bg = lambda r, g, b: r > 165 and b > 165 and (min(r, b) - g) > 78
+        chroma_score = lambda r, g, b: min(r, b) - g
+    else:
+        is_edge_bg = lambda r, g, b: g > 155 and (g - max(r, b)) > 65
+        is_pure_bg = lambda r, g, b: g > 195 and r < 95 and b < 95 and (g - max(r, b)) > 120
+        is_pocket_bg = lambda r, g, b: g > 165 and (g - max(r, b)) > 78
+        chroma_score = lambda r, g, b: g - max(r, b)
 
-        def is_pure_bg(r: int, g: int, b: int) -> bool:
-            return r > 195 and b > 195 and g < 95 and (min(r, b) - g) > 120
-
-        def is_pocket_bg(r: int, g: int, b: int) -> bool:
-            return r > 165 and b > 165 and (min(r, b) - g) > 78
-
-        def chroma_score(r: int, g: int, b: int) -> int:
-            return min(r, b) - g
-    else:  # green
-        def is_edge_bg(r: int, g: int, b: int) -> bool:
-            return g > 155 and (g - max(r, b)) > 65
-
-        def is_pure_bg(r: int, g: int, b: int) -> bool:
-            return g > 195 and r < 95 and b < 95 and (g - max(r, b)) > 120
-
-        def is_pocket_bg(r: int, g: int, b: int) -> bool:
-            return g > 165 and (g - max(r, b)) > 78
-
-        def chroma_score(r: int, g: int, b: int) -> int:
-            return g - max(r, b)
-
-    # Pass 1: Border BFS flood-fill
     q = deque()
     seen = bytearray(w * h)
 
-    def try_seed_border(x: int, y: int) -> None:
+    def seed_border(x, y):
         p = y * w + x
         if seen[p]:
             return
@@ -75,11 +66,11 @@ def extract_chroma_rgba(img: Image.Image, key: str) -> Image.Image:
             q.append((x, y))
 
     for x in range(w):
-        try_seed_border(x, 0)
-        try_seed_border(x, h - 1)
+        seed_border(x, 0)
+        seed_border(x, h - 1)
     for y in range(h):
-        try_seed_border(0, y)
-        try_seed_border(w - 1, y)
+        seed_border(0, y)
+        seed_border(w - 1, y)
 
     while q:
         cx, cy = q.popleft()
@@ -93,7 +84,6 @@ def extract_chroma_rgba(img: Image.Image, key: str) -> Image.Image:
                         raw[ni + 3] = 0
                         q.append((nx, ny))
 
-    # Pass 2: Interior pocket seed + local BFS (strict so muted purple/olive isn't eaten)
     for y in range(1, h - 1):
         row_off = y * w
         for x in range(1, w - 1):
@@ -113,9 +103,7 @@ def extract_chroma_rgba(img: Image.Image, key: str) -> Image.Image:
                                 raw[ni + 3] = 0
                                 pq.append((nx, ny))
 
-    # Pass 3: 2-pixel edge defringe & chroma despill
     for _ in range(2):
-        # Collect boundary opaque pixels adjacent (8-neighbor) to alpha==0
         to_kill = []
         to_despill = []
         for y in range(h):
@@ -123,94 +111,52 @@ def extract_chroma_rgba(img: Image.Image, key: str) -> Image.Image:
                 i = (y * w + x) * 4
                 if raw[i + 3] == 0:
                     continue
-                adj_trans = False
+                adj = False
                 for dy in (-1, 0, 1):
                     ny = y + dy
-                    if ny < 0 or ny >= h:
-                        continue
-                    for dx in (-1, 0, 1):
-                        if dx == 0 and dy == 0:
-                            continue
-                        nx = x + dx
-                        if 0 <= nx < w and raw[(ny * w + nx) * 4 + 3] == 0:
-                            adj_trans = True
-                            break
-                    if adj_trans:
+                    if 0 <= ny < h:
+                        for dx in (-1, 0, 1):
+                            if dx or dy:
+                                nx = x + dx
+                                if 0 <= nx < w and raw[(ny * w + nx) * 4 + 3] == 0:
+                                    adj = True
+                                    break
+                    if adj:
                         break
-                if not adj_trans:
+                if not adj:
                     continue
-                r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
-                sc = chroma_score(r, g, b)
+                sc = chroma_score(raw[i], raw[i + 1], raw[i + 2])
                 if sc > 58:
                     to_kill.append(i)
                 elif sc > 20:
-                    to_despill.append((i, sc))
-
+                    to_despill.append(i)
         for i in to_kill:
             raw[i + 3] = 0
-        for i, sc in to_despill:
-            r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
+        for i in to_despill:
+            r, g, b = raw[i], raw[i + 1], raw[i + 2]
             if key == "magenta":
                 raw[i] = min(r, max(g + 10, (r * 52 + g * 48) // 100))
                 raw[i + 2] = min(b, max(g + 10, (b * 52 + g * 48) // 100))
             else:
                 raw[i + 1] = min(g, max(r, b) + 4)
-            if sc > 36:
-                raw[i + 3] = max(96, int(a * 0.7))
-
-    # Remove tiny isolated specks (< 12 pixels in area)
-    comp_seen = bytearray(w * h)
-    for y in range(h):
-        for x in range(w):
-            p0 = y * w + x
-            if comp_seen[p0] or raw[p0 * 4 + 3] == 0:
-                continue
-            comp_seen[p0] = 1
-            comp = [p0]
-            cq = deque([(x, y)])
-            while cq:
-                cx, cy = cq.popleft()
-                for dy in (-1, 0, 1):
-                    ny = cy + dy
-                    if ny < 0 or ny >= h:
-                        continue
-                    for dx in (-1, 0, 1):
-                        if dx == 0 and dy == 0:
-                            continue
-                        nx = cx + dx
-                        if 0 <= nx < w:
-                            np = ny * w + nx
-                            if not comp_seen[np] and raw[np * 4 + 3] > 0:
-                                comp_seen[np] = 1
-                                comp.append(np)
-                                cq.append((nx, ny))
-            if len(comp) < 12:
-                for p in comp:
-                    raw[p * 4 + 3] = 0
 
     return Image.frombytes("RGBA", (w, h), bytes(raw))
 
 
 def find_clean_split(alpha_img: Image.Image, axis: str, x0: int, y0: int, x1: int, y1: int, target: int, search: int = 85) -> int:
-    """Find cleanest empty gutter split coordinate near target inside [x0, x1) x [y0, y1)."""
     px = alpha_img.load()
     lo = max((x0 + 20 if axis == "x" else y0 + 20), target - search)
     hi = min((x1 - 20 if axis == "x" else y1 - 20), target + search)
     zeros = []
-    best_coord = target
-    best_count = 10**9
+    best_c, best_cnt = target, 10**9
     for c in range(lo, hi + 1):
-        if axis == "x":
-            cnt = sum(1 for y in range(y0, y1) if px[c, y][3] > 0)
-        else:
-            cnt = sum(1 for x in range(x0, x1) if px[x, c][3] > 0)
+        cnt = sum(1 for y in range(y0, y1) if px[c, y][3] > 0) if axis == "x" else sum(1 for x in range(x0, x1) if px[x, c][3] > 0)
         if cnt == 0:
             zeros.append(c)
-        if cnt < best_count:
-            best_count = cnt
-            best_coord = c
+        if cnt < best_cnt:
+            best_cnt = cnt
+            best_c = c
     if zeros:
-        # Pick midpoint of the widest contiguous zero run
         runs = []
         s = prev = zeros[0]
         for v in zeros[1:]:
@@ -222,18 +168,118 @@ def find_clean_split(alpha_img: Image.Image, axis: str, x0: int, y0: int, x1: in
         runs.append((prev - s + 1, (s + prev) // 2))
         runs.sort(reverse=True)
         return runs[0][1]
-    return best_coord
+    return best_c
 
 
-def extract_grid_sprites(filename: str, key: str, cols: int, rows: int, specs: list):
+def pixelize_sprite(crop_rgba: Image.Image, max_dim: int, colors: int = 18, add_outline: bool = True) -> Image.Image:
     """
-    specs: list of (out_name, max_dim) in row-major order (col + row*cols).
+    Downsample RGBA sprite to low-res pixel-art dimensions using BOX, binarize alpha,
+    quantize opaque pixels to a tight color palette (no dither for crisp clusters),
+    clean 1px specks, and stamp a 1px dark 4-connected outline.
     """
+    cw, ch = crop_rgba.size
+    # Boost RGB contrast/saturation/sharpness slightly before downsampling
+    r, g, b, a = crop_rgba.split()
+    rgb = Image.merge("RGB", (r, g, b))
+    rgb = ImageEnhance.Contrast(rgb).enhance(1.18)
+    rgb = ImageEnhance.Color(rgb).enhance(1.22)
+    rgb = ImageEnhance.Sharpness(rgb).enhance(1.45)
+
+    # Target interior dimensions leaving room for 1px outline
+    inner_max = max(8, max_dim - (2 if add_outline else 0))
+    scale = inner_max / max(cw, ch)
+    nw = max(4, int(round(cw * scale)))
+    nh = max(4, int(round(ch * scale)))
+
+    rgb_sm = rgb.resize((nw, nh), Image.Resampling.BOX)
+    a_sm = a.resize((nw, nh), Image.Resampling.BOX)
+
+    # Quantize RGB to crisp pixel palette (no dither)
+    # Mask background pixels to median foreground color before quantizing so bg doesn't waste palette slots
+    apx = a_sm.load()
+    rpx = rgb_sm.load()
+    fg_pixels = [rpx[x, y] for y in range(nh) for x in range(nw) if apx[x, y] >= 115]
+    if fg_pixels:
+        avg_fg = (
+            sum(c[0] for c in fg_pixels) // len(fg_pixels),
+            sum(c[1] for c in fg_pixels) // len(fg_pixels),
+            sum(c[2] for c in fg_pixels) // len(fg_pixels),
+        )
+        rgb_clean = rgb_sm.copy()
+        cpx = rgb_clean.load()
+        for y in range(nh):
+            for x in range(nw):
+                if apx[x, y] < 115:
+                    cpx[x, y] = avg_fg
+        q_rgb = rgb_clean.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+    else:
+        q_rgb = rgb_sm
+
+    # Recombine with strict binary alpha
+    out = Image.new("RGBA", (nw, nh), (0, 0, 0, 0))
+    qpx = q_rgb.load()
+    opx = out.load()
+    for y in range(nh):
+        for x in range(nw):
+            if apx[x, y] >= 115:
+                opx[x, y] = qpx[x, y] + (255,)
+
+    # Remove tiny disconnected alpha specks (< 3 pixels)
+    seen = [[False] * nw for _ in range(nh)]
+    for y in range(nh):
+        for x in range(nw):
+            if seen[y][x] or opx[x, y][3] == 0:
+                continue
+            seen[y][x] = True
+            comp = [(x, y)]
+            dq = deque([(x, y)])
+            while dq:
+                cx, cy = dq.popleft()
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        nx, ny = cx + dx, cy + dy
+                        if 0 <= nx < nw and 0 <= ny < nh and not seen[ny][nx] and opx[nx, ny][3] > 0:
+                            seen[ny][nx] = True
+                            comp.append((nx, ny))
+                            dq.append((nx, ny))
+            if len(comp) < 3:
+                for px_x, px_y in comp:
+                    opx[px_x, px_y] = (0, 0, 0, 0)
+
+    if add_outline:
+        padded = Image.new("RGBA", (nw + 2, nh + 2), (0, 0, 0, 0))
+        padded.paste(out, (1, 1))
+        ppx = padded.load()
+        res = padded.copy()
+        res_px = res.load()
+        for y in range(nh + 2):
+            for x in range(nw + 2):
+                if ppx[x, y][3] > 0:
+                    continue
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < nw + 2 and 0 <= ny < nh + 2 and ppx[nx, ny][3] > 0:
+                        res_px[x, y] = OUTLINE_COL
+                        break
+        out = res
+
+    bb = out.getbbox()
+    if bb:
+        cr = out.crop(bb)
+        fin = Image.new("RGBA", (cr.width + 2, cr.height + 2), (0, 0, 0, 0))
+        fin.paste(cr, (1, 1))
+        return fin
+    return out
+
+
+def extract_grid_pixel_sprites(filename: str, key: str, cols: int, rows: int, specs: list):
+    """specs: list of None or (out_name, max_dim, colors, add_outline)."""
     raw_im = Image.open(os.path.join(RAW, filename))
     rgba = extract_chroma_rgba(raw_im, key)
     w, h = rgba.size
 
-    # Column boundaries
     xs = [0]
     for c in range(1, cols):
         xs.append(find_clean_split(rgba, "x", 0, 0, w, h, (w * c) // cols))
@@ -246,46 +292,31 @@ def extract_grid_sprites(filename: str, key: str, cols: int, rows: int, specs: l
         for r in range(1, rows):
             ys.append(find_clean_split(rgba, "y", cx0, 0, cx1, h, (h * r) // rows))
         ys.append(h)
-
         for r in range(rows):
             idx = r * cols + c
-            if idx >= len(specs):
+            if idx >= len(specs) or specs[idx] is None:
                 continue
-            out_name, max_dim = specs[idx]
+            out_name, max_dim, colors, add_ol = specs[idx]
             cell = rgba.crop((cx0, ys[r], cx1, ys[r + 1]))
-            bbox = cell.getbbox()
-            if not bbox:
+            bb = cell.getbbox()
+            if not bb:
                 raise RuntimeError(f"Empty cell {idx} ({out_name}) in {filename}")
-            crop = cell.crop(bbox)
-            cw, ch = crop.size
-            # Pad 2px around tight bbox before resampling
-            padded = Image.new("RGBA", (cw + 4, ch + 4), (0, 0, 0, 0))
-            padded.paste(crop, (2, 2))
-            pw, ph = padded.size
-            scale = max_dim / max(pw, ph)
-            nw, nh = max(1, int(round(pw * scale))), max(1, int(round(ph * scale)))
-            resized = padded.resize((nw, nh), Image.Resampling.LANCZOS)
-            sz = save_webp(resized, out_name, quality=90)
-            extracted[out_name] = resized
-            print(f"  {out_name:16s} -> {nw:3d}x{nh:3d} ({sz/1024:.1f} KB)")
+            px_sp = pixelize_sprite(cell.crop(bb), max_dim=max_dim, colors=colors, add_outline=add_ol)
+            sz = save_webp_lossless(px_sp, out_name)
+            extracted[out_name] = px_sp
+            print(f"  {out_name:16s} -> {px_sp.width:2d}x{px_sp.height:2d} ({sz} B)")
     return extracted
 
 
-def process_portraits():
-    print("Processing hero portraits...")
+def process_pixel_portraits():
+    print("Pixel-quantizing hero portraits (48x48)...")
     im = Image.open(os.path.join(RAW, "hero_portraits.jpg")).convert("RGB")
     w, h = im.size
     px = im.load()
     bg = px[10, 10]
-
-    def diff(rgb):
-        return abs(rgb[0] - bg[0]) + abs(rgb[1] - bg[1]) + abs(rgb[2] - bg[2])
-
-    # Detect y band
+    diff = lambda rgb: abs(rgb[0] - bg[0]) + abs(rgb[1] - bg[1]) + abs(rgb[2] - bg[2])
     active_y = [y for y in range(h) if any(diff(px[x, y]) > 22 for x in range(0, w, 3))]
     y0, y1 = active_y[0] + 4, active_y[-1] - 3
-
-    # Detect 3 x bands
     active_x = [x for x in range(w) if any(diff(px[x, y]) > 22 for y in range(y0 + 10, y1 - 10, 4))]
     segs = []
     s = prev = active_x[0]
@@ -295,58 +326,83 @@ def process_portraits():
             s = x
         prev = x
     segs.append((s + 4, prev - 3))
-    assert len(segs) == 3, f"Expected 3 portrait blocks, got {segs}"
 
-    names = ["portrait_keeper", "portrait_spear", "portrait_piper"]
     out = {}
-    for name, (x0, x1) in zip(names, segs):
+    for name, (x0, x1) in zip(["portrait_keeper", "portrait_spear", "portrait_piper"], segs):
         box = im.crop((x0, y0, x1 + 1, y1 + 1))
-        bw, bh = box.size
-        side = min(bw, bh)
-        dx = (bw - side) // 2
-        dy = (bh - side) // 2
-        sq = box.crop((dx, dy, dx + side, dy + side)).resize((144, 144), Image.Resampling.LANCZOS)
-        sz = save_webp(sq, name, quality=88)
-        out[name] = sq
-        print(f"  {name:16s} -> 144x144 ({sz/1024:.1f} KB)")
+        side = min(box.size)
+        dx, dy = (box.width - side) // 2, (box.height - side) // 2
+        sq = box.crop((dx, dy, dx + side, dy + side))
+        sq = ImageEnhance.Contrast(sq).enhance(1.18)
+        sq = ImageEnhance.Color(sq).enhance(1.2)
+        sq = ImageEnhance.Sharpness(sq).enhance(1.35)
+        sm = sq.resize((48, 48), Image.Resampling.BOX)
+        q = sm.quantize(colors=24, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
+        # 1px crisp dark pixel frame
+        d = ImageDraw.Draw(q)
+        d.rectangle((0, 0, 47, 47), outline=(20, 15, 24))
+        sz = save_webp_lossless(q, name)
+        out[name] = q
+        print(f"  {name:16s} -> 48x48 ({sz} B)")
     return out
 
 
-def make_seamless_tile(filename: str, out_name: str, size: int = 384) -> Image.Image:
-    im = Image.open(os.path.join(RAW, filename)).convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+def bayer_quantize(img: Image.Image, n_colors: int = 20, spread: float = 20.0) -> Image.Image:
+    """Quantize RGB image using a derived palette + clean 4x4 ordered Bayer dithering."""
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    q_ref = rgb.quantize(colors=n_colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw_pal = q_ref.getpalette()[: n_colors * 3]
+    pal = [(raw_pal[i], raw_pal[i + 1], raw_pal[i + 2]) for i in range(0, len(raw_pal), 3)]
+
+    out = Image.new("RGB", (w, h))
+    ipx = rgb.load()
+    opx = out.load()
+    for y in range(h):
+        brow = BAYER4[y & 3]
+        for x in range(w):
+            r, g, b = ipx[x, y]
+            off = (brow[x & 3] - 0.5) * spread
+            tr = r + off
+            tg = g + off
+            tb = b + off
+            best = pal[0]
+            best_d = 10**9
+            for pr, pg, pb in pal:
+                dr = tr - pr
+                dg = tg - pg
+                db = tb - pb
+                d = dr * dr + dg * dg + db * db
+                if d < best_d:
+                    best_d = d
+                    best = (pr, pg, pb)
+            opx[x, y] = best
+    return out
+
+
+def make_pixel_ground_tile(filename: str, out_name: str, size: int = 192) -> Image.Image:
+    im = Image.open(os.path.join(RAW, filename)).convert("RGB")
+    im = ImageEnhance.Contrast(im).enhance(1.12)
+    im = ImageEnhance.Color(im).enhance(1.15)
+    im = im.resize((size, size), Image.Resampling.BOX)
+
     half = size // 2
-    band = int(size * 0.12)  # ~46px half-width around center seam
+    band = int(size * 0.14)
+    ws = [0.5 * (1.0 + math.cos(math.pi * abs(i - half) / band)) if abs(i - half) < band else 0.0 for i in range(size)]
 
-    def cos_weights():
-        ws = [0.0] * size
-        for i in range(size):
-            d = abs(i - half)
-            if d < band:
-                ws[i] = 0.5 * (1.0 + math.cos(math.pi * d / band))
-        return ws
-
-    ws = cos_weights()
-
-    # Pass A: Wrap X by half, blend vertical center band against original
-    px_orig = im.load()
+    px_o = im.load()
     out_a = Image.new("RGB", (size, size))
     px_a = out_a.load()
     for y in range(size):
         for x in range(size):
-            rx = (x + half) % size
-            r0, g0, b0 = px_orig[rx, y]
+            r0, g0, b0 = px_o[(x + half) % size, y]
             w = ws[x]
-            if w > 0.0:
-                r1, g1, b1 = px_orig[x, y]
-                px_a[x, y] = (
-                    int(r0 * (1.0 - w) + r1 * w),
-                    int(g0 * (1.0 - w) + g1 * w),
-                    int(b0 * (1.0 - w) + b1 * w),
-                )
+            if w > 0:
+                r1, g1, b1 = px_o[x, y]
+                px_a[x, y] = (int(r0 * (1 - w) + r1 * w), int(g0 * (1 - w) + g1 * w), int(b0 * (1 - w) + b1 * w))
             else:
                 px_a[x, y] = (r0, g0, b0)
 
-    # Pass B: Wrap Y by half on Pass A, blend horizontal center band against Pass A
     out_b = Image.new("RGB", (size, size))
     px_b = out_b.load()
     for y in range(size):
@@ -354,57 +410,48 @@ def make_seamless_tile(filename: str, out_name: str, size: int = 384) -> Image.I
         ry = (y + half) % size
         for x in range(size):
             r0, g0, b0 = px_a[x, ry]
-            if wy > 0.0:
+            if wy > 0:
                 r1, g1, b1 = px_a[x, y]
-                px_b[x, y] = (
-                    int(r0 * (1.0 - wy) + r1 * wy),
-                    int(g0 * (1.0 - wy) + g1 * wy),
-                    int(b0 * (1.0 - wy) + b1 * wy),
-                )
+                px_b[x, y] = (int(r0 * (1 - wy) + r1 * wy), int(g0 * (1 - wy) + g1 * wy), int(b0 * (1 - wy) + b1 * wy))
             else:
                 px_b[x, y] = (r0, g0, b0)
 
-    sz = save_webp(out_b, out_name, quality=82)
-    print(f"  {out_name:16s} -> {size}x{size} seamless ({sz/1024:.1f} KB)")
-    return out_b
+    # Apply 4x4 ordered Bayer dithering into a 20-color pixel palette (seamlessly wraps since 192 % 4 == 0!)
+    px_tile = bayer_quantize(out_b, n_colors=20, spread=20.0)
+    sz = save_webp_lossless(px_tile, out_name)
+    print(f"  {out_name:16s} -> {size}x{size} pixel tile ({sz} B)")
+    return px_tile
 
 
 def lerp_c(c1, c2, t: float):
     t = max(0.0, min(1.0, t))
-    return (
-        int(c1[0] + (c2[0] - c1[0]) * t),
-        int(c1[1] + (c2[1] - c1[1]) * t),
-        int(c1[2] + (c2[2] - c1[2]) * t),
-    )
+    return (int(c1[0] + (c2[0] - c1[0]) * t), int(c1[1] + (c2[1] - c1[1]) * t), int(c1[2] + (c2[2] - c1[2]) * t))
 
 
-def process_panoramas(tiles: dict, props: dict):
-    print("Processing & synthesizing county panoramas (960x400)...")
-    W, H = 960, 400
+def make_pixel_panoramas(tiles: dict, props: dict):
+    print("Building crisp 384x160 pixel-art county panoramas...")
+    W, H = 384, 160
 
-    # 1. Marshmoor (county_fen): crop-fill 1344x756 -> 960x400 keeping sunset + marsh + bottom clearing
+    # 1. Marshmoor (county_fen)
     fen_raw = Image.open(os.path.join(RAW, "county_fen.jpg")).convert("RGB")
-    fen_scaled = fen_raw.resize((960, 540), Image.Resampling.LANCZOS)
-    # Keep y=75..475 (preserves sky/sun, marsh river, and broad dirt road clearing along bottom)
-    county_fen = fen_scaled.crop((0, 75, 960, 475))
-    sz = save_webp(county_fen, "county_fen", quality=82)
-    print(f"  {'county_fen':16s} -> 960x400 ({sz/1024:.1f} KB)")
+    fen_sm = fen_raw.resize((W, 216), Image.Resampling.BOX).crop((0, 30, W, 190))
+    fen_sm = ImageEnhance.Contrast(fen_sm).enhance(1.16)
+    fen_sm = ImageEnhance.Color(fen_sm).enhance(1.18)
+    county_fen = bayer_quantize(fen_sm, n_colors=36, spread=18.0)
+    sz = save_webp_lossless(county_fen, "county_fen")
+    print(f"  {'county_fen':16s} -> 384x160 ({sz} B)")
 
-    # Helper: tile a texture into a 960xN band with foreshortened height
-    def make_ground_strip(tile_img: Image.Image, strip_h: int) -> Image.Image:
-        tw, th = tile_img.size
-        # Foreshorten vertically by 0.52x for 3/4 depth perspective
-        flat = tile_img.resize((tw, int(th * 0.52)), Image.Resampling.LANCZOS)
-        fw, fh = flat.size
+    def tile_strip(tile_im: Image.Image, strip_h: int) -> Image.Image:
+        flat = tile_im.resize((tile_im.width, int(tile_im.height * 0.52)), Image.Resampling.NEAREST)
         out = Image.new("RGB", (W, strip_h))
-        for y in range(0, strip_h, fh):
-            for x in range(0, W, fw):
+        for y in range(0, strip_h, flat.height):
+            for x in range(0, W, flat.width):
                 out.paste(flat, (x, y))
         return out
 
-    # 2. Ashwood (county_ash): Volcanic smoky twilight + charred pine & basalt props + ground_ash clearing
-    ash_bg = county_fen.copy()
-    apx = ash_bg.load()
+    # 2. Ashwood (county_ash)
+    ash_src = fen_sm.copy()
+    apx = ash_src.load()
     for y in range(H):
         ny = y / H
         for x in range(W):
@@ -412,491 +459,375 @@ def process_panoramas(tiles: dict, props: dict):
             lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
             warmth = (r - b) / 255.0
             if ny < 0.38:
-                # Moody charcoal-violet sky shifting to molten orange-crimson near sun
-                sun_d = math.hypot((x - W * 0.58) / 210.0, (y - H * 0.25) / 85.0)
-                glow = max(0.0, 1.0 - sun_d) ** 1.7
-                nr = int(min(255, 22 + lum * 95 + warmth * 90 + glow * 135))
-                ng = int(min(255, 14 + lum * 42 + max(0.0, warmth) * 35 + glow * 72))
-                nb = int(min(255, 18 + lum * 28 + glow * 15))
-                apx[x, y] = (nr, ng, nb)
+                sd = math.hypot((x - W * 0.58) / 84.0, (y - H * 0.25) / 34.0)
+                glow = max(0.0, 1.0 - sd) ** 1.7
+                apx[x, y] = (
+                    int(min(255, 22 + lum * 95 + warmth * 90 + glow * 135)),
+                    int(min(255, 14 + lum * 42 + max(0.0, warmth) * 35 + glow * 72)),
+                    int(min(255, 18 + lum * 28 + glow * 15)),
+                )
             else:
-                # Scorched charcoal terrain & dull ember mist
-                nr = int(min(255, 18 + lum * 88 + max(0.0, warmth) * 60))
-                ng = int(min(255, 16 + lum * 58 + max(0.0, warmth) * 18))
-                nb = int(min(255, 15 + lum * 45))
-                apx[x, y] = (nr, ng, nb)
-
-    # Blend ground_ash across the lower clearing (y = 245..400)
-    ash_strip = make_ground_strip(tiles["ground_ash"], 170)
-    ash_rgba = ash_bg.convert("RGBA")
-    strip_rgba = ash_strip.convert("RGBA")
-    # Darken slightly toward top of clearing + smooth fade mask
-    mask = Image.new("L", (W, 170), 0)
+                apx[x, y] = (
+                    int(min(255, 18 + lum * 88 + max(0.0, warmth) * 60)),
+                    int(min(255, 16 + lum * 58 + max(0.0, warmth) * 18)),
+                    int(min(255, 15 + lum * 45)),
+                )
+    ash_strip = tile_strip(tiles["ground_ash"], 68)
+    ash_rgba = ash_src.convert("RGBA")
+    mask = Image.new("L", (W, 68), 0)
     mpx = mask.load()
-    for y in range(170):
-        a = int(255 * min(1.0, (y / 48.0) ** 1.2))
+    for y in range(68):
+        a = int(255 * min(1.0, (y / 18.0) ** 1.2))
         for x in range(W):
             mpx[x, y] = a
-    ash_rgba.paste(strip_rgba, (0, H - 170), mask)
-
-    # Add worn dark ash road band across y=322..362
-    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    od = ImageDraw.Draw(ov)
-    for dy in range(44):
-        t = 1.0 - abs(dy - 22) / 22.0
-        od.line([(0, 322 + dy), (W, 322 + dy)], fill=(78, 66, 56, int(115 * (t ** 0.7))))
-    # Subtle horizon ember smoke glow
-    for r_rad, col in [(180, (255, 95, 35, 38)), (110, (255, 140, 55, 45))]:
-        od.ellipse((int(W * 0.58 - r_rad * 1.4), int(H * 0.25 - r_rad * 0.6), int(W * 0.58 + r_rad * 1.4), int(H * 0.25 + r_rad * 0.6)), fill=col)
-    ash_rgba = Image.alpha_composite(ash_rgba, ov.filter(ImageFilter.GaussianBlur(10)))
-
-    # Composite charred pines & basalt rocks along midground banks (y=190..275)
-    rng = random.Random(42)
-    placements = [
-        ("prop_ash_0", 42, 260, 0.72, False),
-        ("prop_ash_0", 125, 250, 0.58, True),
-        ("prop_ash_1", 195, 262, 0.45, False),
-        ("prop_ash_0", 265, 244, 0.46, False),
-        ("prop_ash_0", 690, 245, 0.48, True),
-        ("prop_ash_1", 755, 260, 0.42, True),
-        ("prop_ash_0", 830, 254, 0.64, False),
-        ("prop_ash_0", 915, 264, 0.78, True),
-    ]
-    for pname, px_c, py_b, sc, flp in placements:
+    ash_rgba.paste(ash_strip.convert("RGBA"), (0, H - 68), mask)
+    ad = ImageDraw.Draw(ash_rgba)
+    ad.rectangle((0, 129, W, 144), fill=(72, 62, 54, 150))
+    for pname, cx, by, sc, flp in [
+        ("prop_ash_0", 20, 105, 0.72, False),
+        ("prop_ash_0", 54, 100, 0.58, True),
+        ("prop_ash_1", 80, 106, 0.55, False),
+        ("prop_ash_0", 110, 98, 0.48, False),
+        ("prop_ash_0", 276, 98, 0.48, True),
+        ("prop_ash_1", 302, 106, 0.52, True),
+        ("prop_ash_0", 332, 102, 0.65, False),
+        ("prop_ash_0", 366, 106, 0.78, True),
+    ]:
         sp = props[pname].copy()
         if flp:
             sp = sp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-        sw, sh = max(8, int(sp.width * sc)), max(8, int(sp.height * sc))
-        sp = sp.resize((sw, sh), Image.Resampling.LANCZOS)
-        # Subtle warm dark atmospheric tint so midground props blend into dusk
-        tint = Image.new("RGBA", sp.size, (45, 24, 22, 75))
-        r_ch, g_ch, b_ch, a_ch = sp.split()
-        blended = Image.alpha_composite(sp, tint)
-        blended.putalpha(a_ch)
-        ash_rgba.alpha_composite(blended, (px_c - sw // 2, py_b - sh))
+        sp = sp.resize((max(4, int(sp.width * sc)), max(4, int(sp.height * sc))), Image.Resampling.NEAREST)
+        ash_rgba.alpha_composite(sp, (cx - sp.width // 2, by - sp.height))
+    rng = random.Random(42)
+    for _ in range(36):
+        ex, ey = rng.randint(8, W - 8), rng.randint(8, 86)
+        ad.point((ex, ey), fill=rng.choice([(255, 168, 64, 255), (255, 96, 36, 255), (255, 224, 130, 255)]))
+    county_ash = bayer_quantize(ash_rgba.convert("RGB"), n_colors=36, spread=16.0)
+    sz = save_webp_lossless(county_ash, "county_ash")
+    print(f"  {'county_ash':16s} -> 384x160 ({sz} B)")
 
-    # Drifting ember sparks in upper sky
-    em_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ed = ImageDraw.Draw(em_ov)
-    for _ in range(55):
-        ex = rng.randint(20, W - 20)
-        ey = rng.randint(18, 220)
-        er = rng.choice([1, 1, 2])
-        ed.ellipse((ex - er, ey - er, ex + er, ey + er), fill=rng.choice([(255, 160, 60, 170), (255, 95, 35, 150), (255, 210, 120, 160)]))
-    ash_rgba = Image.alpha_composite(ash_rgba, em_ov)
-
-    county_ash = ash_rgba.convert("RGB")
-    sz = save_webp(county_ash, "county_ash", quality=82)
-    print(f"  {'county_ash':16s} -> 960x400 synthesized ({sz/1024:.1f} KB)")
-
-    # 3. Saltreach (county_dune): Cobalt-to-amber sunset sky + undulating sand dunes + sandstone spires & palms
+    # 3. Saltreach (county_dune)
     dune_rgba = Image.new("RGBA", (W, H), (28, 42, 78, 255))
     dpx = dune_rgba.load()
-    fpx = county_fen.load()
-    # Build desert twilight sky with subtle clouds from county_fen upper sky
-    for y in range(215):
-        t = y / 215.0
-        if t < 0.55:
-            base = lerp_c((26, 44, 86), (128, 92, 108), t / 0.55)
-        else:
-            base = lerp_c((128, 92, 108), (242, 178, 98), (t - 0.55) / 0.45)
+    fpx = fen_sm.load()
+    for y in range(88):
+        t = y / 88.0
+        base = lerp_c((26, 44, 86), (128, 92, 108), t / 0.55) if t < 0.55 else lerp_c((128, 92, 108), (242, 178, 98), (t - 0.55) / 0.45)
         for x in range(W):
-            fr, fg, fb = fpx[x, min(y, 170)]
-            cloud = ((fr + fg + fb) / 3.0 - 55.0) / 160.0
-            cloud = max(-0.2, min(0.35, cloud))
-            sun_d = math.hypot((x - W * 0.62) / 190.0, (y - 148) / 70.0)
-            glow = max(0.0, 1.0 - sun_d) ** 1.9
-            cr = int(max(0, min(255, base[0] + cloud * 55 + glow * 95)))
-            cg = int(max(0, min(255, base[1] + cloud * 45 + glow * 80)))
-            cb = int(max(0, min(255, base[2] + cloud * 30 + glow * 35)))
-            dpx[x, y] = (cr, cg, cb, 255)
-
-    # Setting desert sun orb
-    sun_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sun_ov)
-    sx_c, sy_c = int(W * 0.62), 146
-    sd.ellipse((sx_c - 64, sy_c - 64, sx_c + 64, sy_c + 64), fill=(255, 210, 120, 75))
-    sun_ov = sun_ov.filter(ImageFilter.GaussianBlur(14))
-    sd2 = ImageDraw.Draw(sun_ov)
-    sd2.ellipse((sx_c - 24, sy_c - 24, sx_c + 24, sy_c + 24), fill=(255, 236, 172, 230))
-    dune_rgba = Image.alpha_composite(dune_rgba, sun_ov)
-
-    # 3 layered desert dune ridges + foreground clearing using ground_dune
-    sand_tex = make_ground_strip(tiles["ground_dune"], 250).convert("RGBA")
-    ridges = [
-        (168, 22, 0.0085, 0.4, (192, 132, 82, 115)),
-        (196, 26, 0.0065, 2.2, (176, 118, 66, 65)),
-        (228, 18, 0.009, 4.1, (145, 95, 50, 25)),
-    ]
-    for base_y, amp, freq, phase, haze_col in ridges:
-        ridge_mask = Image.new("L", (W, H), 0)
-        rm = ImageDraw.Draw(ridge_mask)
-        poly = [(0, H)]
-        for x in range(0, W + 4, 4):
-            yy = base_y + math.sin(x * freq + phase) * amp + math.cos(x * freq * 1.9 + phase) * (amp * 0.35)
-            poly.append((x, int(yy)))
-        poly.append((W, H))
-        rm.polygon(poly, fill=255)
-
-        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        layer.paste(sand_tex, (0, H - 250))
-        # Extend top of sand_tex upward cleanly
-        layer.paste(sand_tex.resize((W, H - 140), Image.Resampling.BILINEAR), (0, 140))
-        tint_l = Image.new("RGBA", (W, H), haze_col)
-        layer = Image.alpha_composite(layer, tint_l)
-        # Warm rim highlight on ridge crest
-        rd = ImageDraw.Draw(layer)
-        crest = [(x, int(base_y + math.sin(x * freq + phase) * amp + math.cos(x * freq * 1.9 + phase) * (amp * 0.35))) for x in range(0, W + 4, 4)]
-        rd.line(crest, fill=(246, 206, 132, 140), width=2)
-        dune_rgba = Image.composite(layer, dune_rgba, ridge_mask)
-
-    # Foreground packed-sand trade road across y=322..365
-    road_ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    rod = ImageDraw.Draw(road_ov)
-    for dy in range(44):
-        t = 1.0 - abs(dy - 22) / 22.0
-        rod.line([(0, 322 + dy), (W, 322 + dy)], fill=(234, 206, 150, int(115 * (t ** 0.75))))
-    dune_rgba = Image.alpha_composite(dune_rgba, road_ov.filter(ImageFilter.GaussianBlur(5)))
-
-    # Composite sandstone spires & oasis palms/cacti along midground dunes
-    dune_props = [
-        ("prop_dune_0", 72, 242, 0.74, False),
-        ("prop_dune_1", 175, 248, 0.56, False),
-        ("prop_dune_0", 285, 224, 0.42, True),
-        ("prop_dune_1", 705, 232, 0.48, True),
-        ("prop_dune_0", 815, 244, 0.65, False),
-        ("prop_dune_1", 915, 252, 0.68, True),
-    ]
-    for pname, px_c, py_b, sc, flp in dune_props:
+            fr, fg, fb = fpx[x, min(y, 68)]
+            cloud = max(-0.2, min(0.35, ((fr + fg + fb) / 3.0 - 55.0) / 160.0))
+            sd = math.hypot((x - W * 0.62) / 76.0, (y - 59) / 28.0)
+            glow = max(0.0, 1.0 - sd) ** 1.9
+            dpx[x, y] = (
+                int(max(0, min(255, base[0] + cloud * 55 + glow * 95))),
+                int(max(0, min(255, base[1] + cloud * 45 + glow * 80))),
+                int(max(0, min(255, base[2] + cloud * 30 + glow * 35))),
+                255,
+            )
+    dd = ImageDraw.Draw(dune_rgba)
+    dd.ellipse((int(W * 0.62) - 10, 48, int(W * 0.62) + 10, 68), fill=(255, 236, 172, 255))
+    sand_tex = tile_strip(tiles["ground_dune"], 110).convert("RGBA")
+    for base_y, amp, freq, phase, tint_c in [
+        (67, 9, 0.021, 0.4, (192, 132, 82, 95)),
+        (78, 10, 0.016, 2.2, (176, 118, 66, 55)),
+        (91, 7, 0.022, 4.1, (145, 95, 50, 20)),
+    ]:
+        rm = Image.new("L", (W, H), 0)
+        rmd = ImageDraw.Draw(rm)
+        poly = [(0, H)] + [(x, int(base_y + math.sin(x * freq + phase) * amp + math.cos(x * freq * 1.9 + phase) * amp * 0.35)) for x in range(0, W + 2, 2)] + [(W, H)]
+        rmd.polygon(poly, fill=255)
+        layer = Image.new("RGBA", (W, H))
+        layer.paste(sand_tex.resize((W, H - 56), Image.Resampling.NEAREST), (0, 56))
+        layer = Image.alpha_composite(layer, Image.new("RGBA", (W, H), tint_c))
+        dune_rgba = Image.composite(layer, dune_rgba, rm)
+    dd = ImageDraw.Draw(dune_rgba)
+    dd.rectangle((0, 129, W, 144), fill=(234, 206, 150, 155))
+    for pname, cx, by, sc, flp in [
+        ("prop_dune_0", 28, 98, 0.72, False),
+        ("prop_dune_1", 70, 100, 0.56, False),
+        ("prop_dune_0", 114, 90, 0.44, True),
+        ("prop_dune_1", 282, 93, 0.48, True),
+        ("prop_dune_0", 326, 98, 0.65, False),
+        ("prop_dune_1", 366, 101, 0.68, True),
+    ]:
         sp = props[pname].copy()
         if flp:
             sp = sp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-        sw, sh = max(8, int(sp.width * sc)), max(8, int(sp.height * sc))
-        sp = sp.resize((sw, sh), Image.Resampling.LANCZOS)
-        tint = Image.new("RGBA", sp.size, (220, 165, 105, 48))
-        _, _, _, a_ch = sp.split()
-        blended = Image.alpha_composite(sp, tint)
-        blended.putalpha(a_ch)
-        dune_rgba.alpha_composite(blended, (px_c - sw // 2, py_b - sh))
-
-    county_dune = dune_rgba.convert("RGB")
-    sz = save_webp(county_dune, "county_dune", quality=82)
-    print(f"  {'county_dune':16s} -> 960x400 synthesized ({sz/1024:.1f} KB)")
+        sp = sp.resize((max(4, int(sp.width * sc)), max(4, int(sp.height * sc))), Image.Resampling.NEAREST)
+        dune_rgba.alpha_composite(sp, (cx - sp.width // 2, by - sp.height))
+    county_dune = bayer_quantize(dune_rgba.convert("RGB"), n_colors=36, spread=16.0)
+    sz = save_webp_lossless(county_dune, "county_dune")
+    print(f"  {'county_dune':16s} -> 384x160 ({sz} B)")
     return {"county_fen": county_fen, "county_ash": county_ash, "county_dune": county_dune}
 
 
-def make_spell_icons(sprites: dict):
-    print("Rendering jewel-toned spell icons (112x112)...")
-    S = 224
-    cx = cy = S // 2
-
-    def make_bg(c_center, c_edge):
-        bg = Image.new("RGBA", (S, S), c_edge + (255,))
-        px = bg.load()
-        for y in range(S):
-            for x in range(S):
-                d = min(1.0, math.hypot(x - cx, y - cy) / (S * 0.65))
-                c = lerp_c(c_center, c_edge, d ** 1.15)
-                px[x, y] = c + (255,)
-        return bg
-
-    def finish(im: Image.Image, name: str):
-        # Subtle dark inner frame shadow so icon pops inside HUD/cards
-        fr = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        fd = ImageDraw.Draw(fr)
-        fd.rectangle((0, 0, S - 1, S - 1), outline=(14, 11, 20, 220), width=6)
-        fd.rectangle((5, 5, S - 6, S - 6), outline=(255, 224, 150, 55), width=2)
-        im = Image.alpha_composite(im, fr).resize((112, 112), Image.Resampling.LANCZOS)
-        sz = save_webp(im, name, quality=88)
-        print(f"  {name:16s} -> 112x112 ({sz/1024:.1f} KB)")
-        return im
-
+def make_pixel_spell_icons():
+    print("Rendering 32x32 pixel-art spell icons...")
+    S = 32
+    cx = cy = 16
     icons = {}
 
-    # 1. icon_starfall: Blazing meteors streaking diagonally through indigo-night sky
-    im = make_bg((58, 28, 72), (14, 11, 28))
-    rng = random.Random(7)
-    sd = ImageDraw.Draw(im)
-    for _ in range(28):
-        sx, sy = rng.randint(10, S - 10), rng.randint(10, S - 10)
-        sd.ellipse((sx - 1, sy - 1, sx + 1, sy + 1), fill=(255, 232, 175, 170))
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    meteors = [(146, 128, 24), (72, 162, 17), (168, 174, 14)]
-    for mx, my, mr in meteors:
-        gd.polygon([(mx + 70, my - 95), (mx + mr * 0.7, my - mr * 0.7), (mx - mr * 0.7, my + mr * 0.7)], fill=(255, 110, 25, 220))
-        gd.ellipse((mx - mr * 1.4, my - mr * 1.4, mx + mr * 1.4, my + mr * 1.4), fill=(255, 145, 40, 210))
-    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(10)))
-    fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fg)
-    for mx, my, mr in meteors:
-        fd.polygon([(mx + 64, my - 88), (mx + mr * 0.55, my - mr * 0.55), (mx - mr * 0.55, my + mr * 0.55)], fill=(255, 165, 52, 230))
-        fd.polygon([(mx + 44, my - 60), (mx + mr * 0.3, my - mr * 0.3), (mx - mr * 0.3, my + mr * 0.3)], fill=(255, 228, 145, 240))
-        fd.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=(255, 140, 35, 255), outline=(45, 15, 10, 255), width=3)
-        fd.ellipse((mx - mr * 0.55, my - mr * 0.55, mx + mr * 0.45, my + mr * 0.45), fill=(255, 244, 188, 255))
-    icons["icon_starfall"] = finish(Image.alpha_composite(im, fg), "icon_starfall")
+    def mk_bg(c1, c2):
+        im = Image.new("RGB", (S, S))
+        px = im.load()
+        for y in range(S):
+            for x in range(S):
+                d = min(1.0, math.hypot(x - cx, y - cy) / 21.0)
+                px[x, y] = lerp_c(c1, c2, d)
+        return im
 
-    # 2. icon_flamering: Vortex of roaring flames using cropped campfire flame accents
-    im = make_bg((86, 22, 14), (18, 10, 16))
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((28, 28, S - 28, S - 28), outline=(255, 95, 20, 230), width=26)
-    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(12)))
-    fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fg)
-    # Overlapping flame tongues around ring
-    for i in range(16):
-        a = i / 16.0 * math.tau
-        tx, ty = cx + math.cos(a) * 66, cy + math.sin(a) * 66
-        a2 = a + 0.52
-        tip_x, tip_y = cx + math.cos(a2) * 86, cy + math.sin(a2) * 86
-        p1x, p1y = cx + math.cos(a - 0.28) * 52, cy + math.sin(a - 0.28) * 52
-        p2x, p2y = cx + math.cos(a + 0.28) * 52, cy + math.sin(a + 0.28) * 52
-        fd.polygon([(p1x, p1y), (tip_x, tip_y), (p2x, p2y)], fill=(235, 72, 22, 245), outline=(40, 12, 8, 230))
-        mid_x, mid_y = cx + math.cos(a + 0.32) * 70, cy + math.sin(a + 0.32) * 70
-        fd.polygon([(tx, ty), (mid_x, mid_y), (p2x, p2y)], fill=(255, 198, 72, 240))
-    fd.ellipse((54, 54, S - 54, S - 54), outline=(255, 234, 140, 235), width=7)
-    fd.ellipse((74, 74, S - 74, S - 74), fill=(36, 12, 14, 210))
-    icons["icon_flamering"] = finish(Image.alpha_composite(im, fg), "icon_flamering")
+    def finish(im, name):
+        q = bayer_quantize(im, n_colors=16, spread=10.0)
+        d = ImageDraw.Draw(q)
+        d.rectangle((0, 0, S - 1, S - 1), outline=(20, 15, 24))
+        sz = save_webp_lossless(q, name)
+        print(f"  {name:16s} -> 32x32 ({sz} B)")
+        icons[name] = q
 
-    # 3. icon_nova: Radiant icy-cyan snowflake starburst shockwave
-    im = make_bg((22, 72, 118), (10, 18, 38))
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((34, 34, S - 34, S - 34), outline=(90, 215, 255, 220), width=18)
-    gd.ellipse((76, 76, S - 76, S - 76), fill=(150, 240, 255, 230))
-    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(12)))
-    fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fg)
-    fd.ellipse((34, 34, S - 34, S - 34), outline=(115, 225, 255, 180), width=4)
-    for i in range(8):
-        a = i / 8.0 * math.tau
-        L = 86 if i % 2 == 0 else 64
-        x1, y1 = cx + math.cos(a) * L, cy + math.sin(a) * L
-        px, py = -math.sin(a) * 11, math.cos(a) * 11
-        fd.polygon([(cx + px, cy + py), (x1, y1), (cx - px, cy - py)], fill=(120, 228, 255, 245), outline=(14, 34, 62, 255))
-        if i % 2 == 0:
-            bx, by = cx + math.cos(a) * 52, cy + math.sin(a) * 52
-            for sgn in (-1, 1):
-                ba = a + sgn * 0.65
-                fd.line([(bx, by), (bx + math.cos(ba) * 24, by + math.sin(ba) * 24)], fill=(225, 250, 255, 245), width=5)
-    fd.ellipse((cx - 18, cy - 18, cx + 18, cy + 18), fill=(230, 252, 255, 255), outline=(20, 58, 92, 255), width=3)
-    icons["icon_nova"] = finish(Image.alpha_composite(im, fg), "icon_nova")
+    # 1. starfall
+    im = mk_bg((74, 34, 92), (16, 12, 32))
+    d = ImageDraw.Draw(im)
+    for sx, sy in [(4, 5), (27, 25), (6, 25), (24, 6), (14, 4)]:
+        d.point((sx, sy), fill=(255, 236, 175))
+    for mx, my, mr in [(21, 18, 4), (10, 23, 3), (25, 25, 2)]:
+        d.line([(mx + 10, my - 13), (mx, my)], fill=(255, 118, 28), width=3)
+        d.line([(mx + 8, my - 11), (mx, my)], fill=(255, 218, 108), width=1)
+        d.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=(255, 148, 36), outline=(28, 12, 10))
+        d.ellipse((mx - mr + 1, my - mr + 1, mx + mr - 2, my + mr - 2), fill=(255, 244, 178))
+    finish(im, "icon_starfall")
 
-    # 4. icon_icicle: Fan of gleaming razor-sharp ice spears (incorporating Rime Spire crystal!)
-    im = make_bg((26, 60, 96), (12, 16, 32))
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((44, 44, S - 44, S - 44), fill=(95, 210, 255, 140))
-    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(14)))
-    fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fg)
-    for ang, ln, wd in [(-0.46, 130, 14), (-0.22, 150, 17), (0.02, 166, 20), (0.26, 148, 17), (0.48, 128, 14)]:
-        ca, sa = math.cos(ang - 0.55), math.sin(ang - 0.55)
-        ox, oy = cx - ca * 56, cy - sa * 56 + 22
-        tx, ty = ox + ca * ln, oy + sa * ln
-        nx, ny = -sa * wd, ca * wd
-        fd.polygon([(ox, oy), (ox + ca * 28 + nx, oy + sa * 28 + ny), (tx, ty), (ox + ca * 28 - nx, oy + sa * 28 - ny)],
-                   fill=(102, 212, 255, 245), outline=(14, 30, 54, 255))
-        fd.polygon([(ox + ca * 14, oy + sa * 14), (ox + ca * 30 - nx * 0.7, oy + sa * 30 - ny * 0.7), (tx, ty)],
-                   fill=(228, 250, 255, 245))
-    icons["icon_icicle"] = finish(Image.alpha_composite(im, fg), "icon_icicle")
+    # 2. flamering
+    im = mk_bg((96, 24, 16), (20, 10, 16))
+    d = ImageDraw.Draw(im)
+    for i in range(12):
+        a = i / 12 * math.tau
+        tx, ty = int(cx + math.cos(a + 0.4) * 13), int(cy + math.sin(a + 0.4) * 13)
+        bx, by = int(cx + math.cos(a) * 8), int(cy + math.sin(a) * 8)
+        d.line([(bx, by), (tx, ty)], fill=(240, 74, 24), width=3)
+    d.ellipse((7, 7, 24, 24), outline=(255, 172, 42), width=3)
+    d.ellipse((9, 9, 22, 22), outline=(255, 240, 148), width=1)
+    finish(im, "icon_flamering")
 
-    # 5. icon_thorns: Circular emerald-gold briar vine wreath with razor thorns
-    im = make_bg((26, 66, 34), (10, 20, 14))
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((38, 38, S - 38, S - 38), outline=(120, 235, 85, 190), width=20)
-    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(10)))
-    fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fg)
-    # Draw thorn spikes sticking out from coiled briar ring
-    for i in range(14):
-        a = i / 14.0 * math.tau
-        bx, by = cx + math.cos(a) * 62, cy + math.sin(a) * 62
-        tx, ty = cx + math.cos(a + 0.14) * 94, cy + math.sin(a + 0.14) * 94
-        p1x, p1y = cx + math.cos(a - 0.16) * 58, cy + math.sin(a - 0.16) * 58
-        p2x, p2y = cx + math.cos(a + 0.16) * 58, cy + math.sin(a + 0.16) * 58
-        fd.polygon([(p1x, p1y), (tx, ty), (p2x, p2y)], fill=(155, 230, 88, 255), outline=(18, 38, 16, 255))
-    fd.ellipse((46, 46, S - 46, S - 46), outline=(24, 54, 22, 255), width=22)
-    fd.ellipse((48, 48, S - 48, S - 48), outline=(92, 168, 62, 255), width=14)
-    fd.ellipse((52, 52, S - 52, S - 52), outline=(182, 245, 118, 220), width=5)
-    icons["icon_thorns"] = finish(Image.alpha_composite(im, fg), "icon_thorns")
+    # 3. nova
+    im = mk_bg((26, 84, 136), (10, 18, 38))
+    d = ImageDraw.Draw(im)
+    d.ellipse((5, 5, 26, 26), outline=(92, 212, 255), width=2)
+    for a in range(8):
+        ang = a * math.pi / 4
+        L = 12 if a % 2 == 0 else 8
+        d.line([(cx, cy), (int(cx + math.cos(ang) * L), int(cy + math.sin(ang) * L))], fill=(140, 236, 255), width=2)
+    d.ellipse((13, 13, 19, 19), fill=(235, 252, 255))
+    finish(im, "icon_nova")
 
-    # 6. icon_mend: Luminous emerald healing crystal/leaf aura (using Bloom Spire emerald crystal!)
-    im = make_bg((32, 78, 42), (10, 24, 18))
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.ellipse((38, 38, S - 38, S - 38), fill=(115, 245, 120, 175))
-    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(16)))
-    fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    fd = ImageDraw.Draw(fg)
-    # Leaf / chalice cradle + bright emerald healing gem + floating light motes
-    for sgn in (-1, 1):
-        fd.polygon([(cx, cy + 72), (cx + sgn * 64, cy + 16), (cx + sgn * 54, cy - 36), (cx + sgn * 18, cy + 28)],
-                   fill=(72, 152, 58, 250), outline=(16, 36, 18, 255))
-        fd.line([(cx + sgn * 12, cy + 48), (cx + sgn * 48, cy - 12)], fill=(175, 242, 115, 230), width=4)
-    # Central luminous emerald crystal
-    fd.polygon([(cx, cy - 66), (cx + 38, cy - 8), (cx, cy + 56), (cx - 38, cy - 8)],
-               fill=(88, 228, 126, 255), outline=(16, 44, 24, 255))
-    fd.polygon([(cx, cy - 60), (cx + 18, cy - 8), (cx, cy + 48), (cx - 12, cy - 10)],
-               fill=(178, 255, 192, 245))
-    fd.polygon([(cx, cy - 50), (cx - 26, cy - 8), (cx - 6, cy - 8)],
-               fill=(235, 255, 240, 235))
-    # Plus rising golden healing motes
-    for mx, my, mr in [(54, 62, 5), (170, 56, 5), (64, 150, 4), (166, 146, 4), (112, 30, 5)]:
-        fd.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=(235, 255, 165, 240))
-    icons["icon_mend"] = finish(Image.alpha_composite(im, fg), "icon_mend")
+    # 4. icicle
+    im = mk_bg((28, 66, 108), (12, 16, 32))
+    d = ImageDraw.Draw(im)
+    for ang, ln in [(-0.45, 19), (-0.15, 22), (0.15, 24), (0.45, 19)]:
+        ca, sa = math.cos(ang - 0.6), math.sin(ang - 0.6)
+        x0, y0 = int(cx - ca * 8), int(cy - sa * 8 + 3)
+        x1, y1 = int(x0 + ca * ln), int(y0 + sa * ln)
+        d.line([(x0, y0), (x1, y1)], fill=(102, 214, 255), width=3)
+        d.line([(x0 + 1, y0), (x1, y1)], fill=(232, 252, 255), width=1)
+    finish(im, "icon_icicle")
+
+    # 5. thorns
+    im = mk_bg((30, 74, 38), (10, 20, 14))
+    d = ImageDraw.Draw(im)
+    for i in range(10):
+        a = i / 10 * math.tau
+        bx, by = int(cx + math.cos(a) * 9), int(cy + math.sin(a) * 9)
+        tx, ty = int(cx + math.cos(a + 0.15) * 14), int(cy + math.sin(a + 0.15) * 14)
+        d.line([(bx, by), (tx, ty)], fill=(155, 234, 88), width=2)
+    d.ellipse((7, 7, 24, 24), outline=(24, 58, 22), width=4)
+    d.ellipse((8, 8, 23, 23), outline=(112, 196, 68), width=2)
+    finish(im, "icon_thorns")
+
+    # 6. mend
+    im = mk_bg((36, 88, 48), (10, 24, 18))
+    d = ImageDraw.Draw(im)
+    d.polygon([(16, 26), (7, 17), (9, 10), (14, 19)], fill=(68, 148, 56))
+    d.polygon([(16, 26), (25, 17), (23, 10), (18, 19)], fill=(68, 148, 56))
+    d.polygon([(16, 5), (22, 14), (16, 24), (10, 14)], fill=(86, 232, 128), outline=(16, 42, 22))
+    d.polygon([(16, 7), (19, 14), (16, 22), (13, 14)], fill=(208, 255, 218))
+    for mx, my in [(7, 7), (25, 7), (6, 23), (26, 23)]:
+        d.point((mx, my), fill=(240, 255, 172))
+    finish(im, "icon_mend")
 
     return icons
 
 
-def build_contact_sheet(all_sprites: dict, portraits: dict, tiles: dict, panos: dict, icons: dict):
-    print("Building QA contact sheet...")
-    W = 1520
-    # Compute rows
-    items = list(all_sprites.items())
+def build_qa_sheets(world_sprites, portraits, tiles, panos, icons):
+    print("Building pixel_world_sheet.png and pixel_monsters_sheet.png...")
+
+    # Sheet 1: World Assets (2x nearest-neighbor zoom)
+    W = 1480
+    items = list(world_sprites.items())
     cols = 8
-    cell_w, cell_h = 180, 175
-    sprite_rows = (len(items) + cols - 1) // cols
-    H = 90 + sprite_rows * cell_h + 220 + 280 + 260
-    sheet = Image.new("RGBA", (W, H), (22, 20, 30, 255))
-    draw = ImageDraw.Draw(sheet)
+    cw, ch = 176, 170
+    rows = (len(items) + cols - 1) // cols
+    H = 80 + rows * ch + 180 + 420 + 380
+    sh1 = Image.new("RGBA", (W, H), (22, 20, 30, 255))
+    dr1 = ImageDraw.Draw(sh1)
+    dr1.text((20, 14), "PIXEL WORLD SHEET (2x Nearest-Neighbor Zoom, Binary Alpha, Lossless WebP)", fill=(255, 224, 150, 255))
 
-    # Top title
-    draw.text((24, 18), "FLAGGER ASSET QA CONTACT SHEET (Checkered + Dark Olive Backgrounds)", fill=(255, 224, 150, 255))
-
-    y_off = 55
+    y_off = 48
     for idx, (name, sp) in enumerate(items):
         r, c = divmod(idx, cols)
-        x0 = 24 + c * (cell_w + 6)
-        y0 = y_off + r * cell_h
-        # Draw split background: left half checkerboard (exposes dark/light halos!), right half dark olive
-        for yy in range(y0, y0 + 136, 12):
-            for xx in range(x0, x0 + cell_w // 2, 12):
-                col = (155, 155, 165, 255) if ((xx // 12 + yy // 12) % 2 == 0) else (105, 105, 115, 255)
-                draw.rectangle((xx, yy, min(xx + 11, x0 + cell_w // 2 - 1), min(yy + 11, y0 + 135)), fill=col)
-        draw.rectangle((x0 + cell_w // 2, y0, x0 + cell_w, y0 + 135), fill=(48, 66, 42, 255))
-        draw.rectangle((x0, y0, x0 + cell_w, y0 + 135), outline=(85, 70, 50, 255))
-        # Fit sprite inside 170x126
-        sw, sh = sp.size
-        sc = min(168 / sw, 124 / sh, 1.0)
-        dw, dh = max(1, int(sw * sc)), max(1, int(sh * sc))
-        vis = sp.resize((dw, dh), Image.Resampling.LANCZOS)
-        sheet.alpha_composite(vis, (x0 + (cell_w - dw) // 2, y0 + 130 - dh))
-        draw.text((x0 + 4, y0 + 140), f"{name} ({sw}x{sh})", fill=(235, 225, 205, 255))
+        x0 = 20 + c * (cw + 6)
+        y0 = y_off + r * ch
+        for yy in range(y0, y0 + 132, 10):
+            for xx in range(x0, x0 + cw // 2, 10):
+                col = (155, 155, 165, 255) if ((xx // 10 + yy // 10) % 2 == 0) else (105, 105, 115, 255)
+                dr1.rectangle((xx, yy, min(xx + 9, x0 + cw // 2 - 1), min(yy + 9, y0 + 131)), fill=col)
+        dr1.rectangle((x0 + cw // 2, y0, x0 + cw, y0 + 131), fill=(48, 66, 42, 255))
+        dr1.rectangle((x0, y0, x0 + cw, y0 + 131), outline=(85, 70, 50, 255))
+        vis = sp.resize((sp.width * 2, sp.height * 2), Image.Resampling.NEAREST)
+        if vis.width > cw - 8 or vis.height > 124:
+            sc = min((cw - 8) / sp.width, 124 / sp.height)
+            vis = sp.resize((max(1, int(sp.width * sc)), max(1, int(sp.height * sc))), Image.Resampling.NEAREST)
+        sh1.alpha_composite(vis, (x0 + (cw - vis.width) // 2, y0 + 128 - vis.height))
+        dr1.text((x0 + 4, y0 + 136), f"{name} ({sp.width}x{sp.height})", fill=(235, 225, 205, 255))
 
-    # Row: Portraits + Spell Icons
-    py = y_off + sprite_rows * cell_h + 18
-    draw.text((24, py), "HERO PORTRAITS (144x144) & SPELL ICONS (112x112)", fill=(255, 224, 150, 255))
+    py = y_off + rows * ch + 16
+    dr1.text((20, py), "PIXEL HERO PORTRAITS (48x48 @ 2x) & SPELL ICONS (32x32 @ 3x)", fill=(255, 224, 150, 255))
     py += 24
-    x_cur = 24
+    xc = 20
     for name, p in portraits.items():
-        sheet.alpha_composite(p.convert("RGBA"), (x_cur, py))
-        draw.text((x_cur, py + 148), name, fill=(235, 225, 205, 255))
-        x_cur += 160
+        vp = p.resize((96, 96), Image.Resampling.NEAREST).convert("RGBA")
+        sh1.alpha_composite(vp, (xc, py))
+        dr1.text((xc, py + 102), name, fill=(235, 225, 205, 255))
+        xc += 118
     for name, ic in icons.items():
-        sheet.alpha_composite(ic, (x_cur, py + 16))
-        draw.text((x_cur, py + 134), name, fill=(235, 225, 205, 255))
-        x_cur += 126
+        vi = ic.resize((96, 96), Image.Resampling.NEAREST).convert("RGBA")
+        sh1.alpha_composite(vi, (xc, py))
+        dr1.text((xc, py + 102), name, fill=(235, 225, 205, 255))
+        xc += 114
 
-    # Row: 2x2 tiled previews of seamless ground tiles
-    ty = py + 185
-    draw.text((24, ty), "SEAMLESS GROUND TILES (2x2 TILED CHECK)", fill=(255, 224, 150, 255))
+    ty = py + 140
+    dr1.text((20, ty), "SEAMLESS PIXEL GROUND TILES (192x192, 2x2 TILED CHECK)", fill=(255, 224, 150, 255))
     ty += 24
-    x_cur = 24
+    xc = 20
     for name, tl in tiles.items():
-        sm = tl.resize((120, 120), Image.Resampling.LANCZOS)
-        grid = Image.new("RGBA", (240, 240))
-        for gx in (0, 120):
-            for gy in (0, 120):
-                grid.paste(sm.convert("RGBA"), (gx, gy))
-        sheet.alpha_composite(grid, (x_cur, ty))
-        draw.text((x_cur, ty + 244), f"{name} (2x2)", fill=(235, 225, 205, 255))
-        x_cur += 270
+        sm = tl.convert("RGBA")
+        g = Image.new("RGBA", (384, 384))
+        for gx in (0, 192):
+            for gy in (0, 192):
+                g.paste(sm, (gx, gy))
+        sh1.alpha_composite(g, (xc, ty))
+        dr1.text((xc, ty + 388), f"{name} (2x2)", fill=(235, 225, 205, 255))
+        xc += 410
 
-    # Row: County Panoramas
-    cy = ty + 275
-    draw.text((24, cy), "COUNTY PANORAMAS (county_fen, county_ash, county_dune)", fill=(255, 224, 150, 255))
+    cy = ty + 420
+    dr1.text((20, cy), "PIXEL-ART COUNTY PANORAMAS (384x160 @ 1.2x nearest)", fill=(255, 224, 150, 255))
     cy += 24
-    x_cur = 24
+    xc = 20
     for name, pn in panos.items():
-        sm = pn.resize((480, 200), Image.Resampling.LANCZOS).convert("RGBA")
-        sheet.alpha_composite(sm, (x_cur, cy))
-        draw.text((x_cur, cy + 206), name, fill=(235, 225, 205, 255))
-        x_cur += 495
+        vp = pn.resize((460, 192), Image.Resampling.NEAREST).convert("RGBA")
+        sh1.alpha_composite(vp, (xc, cy))
+        dr1.text((xc, cy + 196), name, fill=(235, 225, 205, 255))
+        xc += 478
 
-    out_path = os.path.join(SCRATCH, "contact_sheet.png")
-    sheet.convert("RGB").save(out_path, format="PNG")
-    print(f"Saved contact sheet: {out_path} ({sheet.size})")
+    sh1.convert("RGB").save(os.path.join(SCRATCH, "pixel_world_sheet.png"), format="PNG")
+
+    # Sheet 2: 21 Country Flag Monsters + 18 National Flags (3x Nearest-Neighbor Zoom)
+    m_keys = [
+        "e_fen_runner", "e_fen_swarm", "e_fen_brute", "e_fen_shooter", "e_fen_charger", "mini_fen", "boss_fen",
+        "e_ash_runner", "e_ash_swarm", "e_ash_brute", "e_ash_shooter", "e_ash_charger", "mini_ash", "boss_ash",
+        "e_dune_runner", "e_dune_swarm", "e_dune_brute", "e_dune_shooter", "e_dune_charger", "mini_dune", "boss_dune",
+    ]
+    f_keys = sorted(f for f in os.listdir(OUT) if f.startswith("flag_") and f.endswith(".webp"))
+    MW = 1520
+    MH = 940
+    sh2 = Image.new("RGBA", (MW, MH), (22, 20, 30, 255))
+    dr2 = ImageDraw.Draw(sh2)
+    dr2.text((20, 14), "21 COUNTRY FLAG MONSTERS & 18 PIXEL FLAGS (3x Nearest-Neighbor Zoom)", fill=(255, 224, 150, 255))
+
+    mcw, mch = 204, 232
+    for idx, key in enumerate(m_keys):
+        r, c = divmod(idx, 7)
+        x0 = 20 + c * (mcw + 8)
+        y0 = 46 + r * mch
+        for yy in range(y0, y0 + 196, 10):
+            for xx in range(x0, x0 + mcw // 2, 10):
+                col = (155, 155, 165, 255) if ((xx // 10 + yy // 10) % 2 == 0) else (105, 105, 115, 255)
+                dr2.rectangle((xx, yy, min(xx + 9, x0 + mcw // 2 - 1), min(yy + 9, y0 + 195)), fill=col)
+        dr2.rectangle((x0 + mcw // 2, y0, x0 + mcw, y0 + 195), fill=(48, 66, 42, 255))
+        dr2.rectangle((x0, y0, x0 + mcw, y0 + 195), outline=(95, 78, 54, 255))
+        sp = Image.open(os.path.join(OUT, f"{key}.webp")).convert("RGBA")
+        vis = sp.resize((sp.width * 3, sp.height * 3), Image.Resampling.NEAREST)
+        sh2.alpha_composite(vis, (x0 + (mcw - vis.width) // 2, y0 + 190 - vis.height))
+        dr2.text((x0 + 4, y0 + 201), f"{key} ({sp.width}x{sp.height})", fill=(240, 230, 210, 255))
+
+    fy = 46 + 3 * mch + 14
+    dr2.text((20, fy), "18 NATIONAL PIXEL FLAGS (3x Zoom)", fill=(255, 224, 150, 255))
+    fy += 24
+    for idx, fn in enumerate(f_keys):
+        x0 = 20 + (idx % 9) * 160
+        y0 = fy + (idx // 9) * 70
+        fl = Image.open(os.path.join(OUT, fn)).convert("RGBA")
+        vfl = fl.resize((fl.width * 3, fl.height * 3), Image.Resampling.NEAREST)
+        sh2.alpha_composite(vfl, (x0, y0))
+        dr2.text((x0 + vfl.width + 6, y0 + 14), fn[:-5], fill=(235, 225, 205, 255))
+
+    sh2.convert("RGB").save(os.path.join(SCRATCH, "pixel_monsters_sheet.png"), format="PNG")
+    print("Saved pixel_world_sheet.png and pixel_monsters_sheet.png!")
 
 
 def main():
-    all_sprites = {}
+    # Remove obsolete generic non-country monsters if present
+    for old in ("e_runner.webp", "e_swarm.webp", "e_brute.webp", "e_shooter.webp", "e_charger.webp"):
+        p = os.path.join(OUT, old)
+        if os.path.exists(p):
+            os.remove(p)
 
-    print("Extracting heroes...")
-    all_sprites.update(extract_grid_sprites("heroes_sheet.jpg", "green", 3, 1, [
-        ("h_keeper", 128), ("h_spear", 128), ("h_piper", 128),
+    ws = {}
+    print("Pixelizing heroes...")
+    ws.update(extract_grid_pixel_sprites("heroes_sheet.jpg", "green", 3, 1, [
+        ("h_keeper", 36, 20, True), ("h_spear", 36, 20, True), ("h_piper", 36, 20, True),
+    ]))
+    print("Pixelizing troops...")
+    ws.update(extract_grid_pixel_sprites("troops_sheet.jpg", "magenta", 3, 2, [
+        ("t_slinger", 28, 18, True), ("t_shield", 28, 18, True), ("t_witch", 28, 18, True),
+        ("t_hound", 28, 18, True), ("t_owl", 28, 18, True), ("t_moss", 28, 18, True),
+    ]))
+    print("Pixelizing horde banner...")
+    ws.update(extract_grid_pixel_sprites("enemies_sheet.jpg", "magenta", 3, 2, [
+        None, None, None, None, None, ("horde", 32, 16, True),
+    ]))
+    print("Pixelizing POIs...")
+    ws.update(extract_grid_pixel_sprites("pois_sheet.jpg", "magenta", 3, 2, [
+        ("poi_chest", 32, 18, True), ("poi_chestO", 34, 18, True), ("poi_shrine", 38, 18, True),
+        ("poi_cage", 34, 18, True), ("poi_well", 36, 18, True), ("poi_campfire", 32, 18, True),
+    ]))
+    print("Pixelizing biome props...")
+    ws.update(extract_grid_pixel_sprites("props_sheet.jpg", "magenta", 3, 2, [
+        ("prop_fen_0", 58, 20, True), ("prop_fen_1", 40, 20, True), ("prop_ash_0", 58, 18, True),
+        ("prop_ash_1", 42, 18, True), ("prop_dune_0", 56, 20, True), ("prop_dune_1", 58, 20, True),
+    ]))
+    print("Pixelizing buildings A...")
+    ws.update(extract_grid_pixel_sprites("buildings_sheet_a.jpg", "magenta", 3, 2, [
+        ("b_ruin", 60, 22, True), ("b_hall", 62, 22, True), ("b_forge", 60, 22, True),
+        ("b_yard", 62, 22, True), ("b_barracks", 62, 22, True), ("b_muster", 60, 22, True),
+    ]))
+    print("Pixelizing buildings B...")
+    ws.update(extract_grid_pixel_sprites("buildings_sheet_b.jpg", "magenta", 3, 2, [
+        ("b_sp_ember", 64, 22, True), ("b_sp_rime", 64, 22, True), ("b_sp_bloom", 64, 22, True),
+        ("b_bank", 62, 22, True), ("b_library", 64, 22, True), ("b_granary", 64, 22, True),
     ]))
 
-    print("Extracting troops...")
-    all_sprites.update(extract_grid_sprites("troops_sheet.jpg", "magenta", 3, 2, [
-        ("t_slinger", 112), ("t_shield", 112), ("t_witch", 112),
-        ("t_hound", 112), ("t_owl", 112), ("t_moss", 112),
-    ]))
-
-    print("Extracting enemies + horde banner...")
-    all_sprites.update(extract_grid_sprites("enemies_sheet.jpg", "magenta", 3, 2, [
-        ("e_runner", 112), ("e_swarm", 112), ("e_brute", 112),
-        ("e_shooter", 112), ("e_charger", 112), ("horde", 112),
-    ]))
-
-    print("Extracting bosses...")
-    all_sprites.update(extract_grid_sprites("bosses_sheet.jpg", "magenta", 3, 2, [
-        ("mini_fen", 160), ("mini_ash", 160), ("mini_dune", 160),
-        ("boss_fen", 224), ("boss_ash", 224), ("boss_dune", 224),
-    ]))
-
-    print("Extracting POIs...")
-    all_sprites.update(extract_grid_sprites("pois_sheet.jpg", "magenta", 3, 2, [
-        ("poi_chest", 128), ("poi_chestO", 128), ("poi_shrine", 128),
-        ("poi_cage", 128), ("poi_well", 128), ("poi_campfire", 128),
-    ]))
-
-    print("Extracting biome props...")
-    all_sprites.update(extract_grid_sprites("props_sheet.jpg", "magenta", 3, 2, [
-        ("prop_fen_0", 176), ("prop_fen_1", 176), ("prop_ash_0", 176),
-        ("prop_ash_1", 176), ("prop_dune_0", 176), ("prop_dune_1", 176),
-    ]))
-
-    print("Extracting buildings A...")
-    all_sprites.update(extract_grid_sprites("buildings_sheet_a.jpg", "magenta", 3, 2, [
-        ("b_ruin", 168), ("b_hall", 168), ("b_forge", 168),
-        ("b_yard", 168), ("b_barracks", 168), ("b_muster", 168),
-    ]))
-
-    print("Extracting buildings B...")
-    all_sprites.update(extract_grid_sprites("buildings_sheet_b.jpg", "magenta", 3, 2, [
-        ("b_sp_ember", 168), ("b_sp_rime", 168), ("b_sp_bloom", 168),
-        ("b_bank", 168), ("b_library", 168), ("b_granary", 168),
-    ]))
-
-    portraits = process_portraits()
-
-    print("Processing seamless ground tiles...")
+    portraits = process_pixel_portraits()
+    print("Pixelizing seamless ground tiles (192x192)...")
     tiles = {
-        "ground_fen": make_seamless_tile("ground_fen.jpg", "ground_fen", 384),
-        "ground_ash": make_seamless_tile("ground_ash.jpg", "ground_ash", 384),
-        "ground_dune": make_seamless_tile("ground_dune.jpg", "ground_dune", 384),
+        "ground_fen": make_pixel_ground_tile("ground_fen.jpg", "ground_fen", 192),
+        "ground_ash": make_pixel_ground_tile("ground_ash.jpg", "ground_ash", 192),
+        "ground_dune": make_pixel_ground_tile("ground_dune.jpg", "ground_dune", 192),
     }
+    panos = make_pixel_panoramas(tiles, ws)
+    icons = make_pixel_spell_icons()
+    build_qa_sheets(ws, portraits, tiles, panos, icons)
 
-    panos = process_panoramas(tiles, all_sprites)
-    icons = make_spell_icons(all_sprites)
-
-    build_contact_sheet(all_sprites, portraits, tiles, panos, icons)
-
-    total_bytes = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT) if f.endswith(".webp"))
-    print(f"\nDone! Total processed WebP assets: {len(os.listdir(OUT))} files, {total_bytes / 1024:.1f} KB raw WebP")
+    total = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT) if f.endswith(".webp"))
+    print(f"\nAll done! {len(os.listdir(OUT))} lossless WebP files, {total/1024:.1f} KB total!")
 
 
 if __name__ == "__main__":
